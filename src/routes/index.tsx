@@ -1,12 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState, useEffect } from "react";
 import {
-  BARBEROS,
   HORAS,
   SERVICIOS,
   formatFechaLarga,
   formatPesos,
-  nombreServicio
+  nombreServicio,
 } from "@/lib/barber-store";
 import { supabase } from "@/lib/supabase";
 
@@ -31,10 +30,7 @@ export const Route = createFileRoute("/")({
   component: Reserva,
 });
 
-const WHATSAPP_NUMERO = "573001234567";
-const WHATSAPP_LINK = `https://wa.me/${WHATSAPP_NUMERO}?text=${encodeURIComponent(
-  "Hola BarberStudio, tengo una duda sobre mi turno.",
-)}`;
+const WHATSAPP_NUMERO_DEFAULT = "573001234567";
 
 const DIAS_SEMANA = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 
@@ -95,24 +91,86 @@ function Reserva() {
   const [nombre, setNombre] = useState("");
   const [telefono, setTelefono] = useState("");
   const [error, setError] = useState("");
-  const [listo, setListo] = useState<{ hora: string; barbero: string; servicio: string; precio: number } | null>(null);
+  const [listo, setListo] = useState<{
+    hora: string;
+    barbero: string;
+    servicio: string;
+    precio: number;
+  } | null>(null);
 
+  const [empresa, setEmpresa] = useState<any>(null);
+  const [cargandoEmpresa, setCargandoEmpresa] = useState(true);
   const [turnos, setTurnos] = useState<any[]>([]);
   const [barberosDB, setBarberosDB] = useState<any[]>([]);
 
-  const cargarDatos = async () => {
-    // LLAMADO SEGURO: Usamos la función RPC en lugar de leer toda la tabla
-    const { data: turnosData } = await supabase.rpc("turnos_ocupados");
+  const cargarDatos = async (empresaActual?: any) => {
+    let emp = empresaActual;
+
+    if (!emp) {
+      const params = new URLSearchParams(window.location.search);
+      const slug = params.get("empresa") || "el-poblado";
+
+      const { data: empData } = await supabase
+        .from("empresas")
+        .select("*")
+        .eq("slug", slug)
+        .single();
+
+      emp = empData;
+      setEmpresa(empData);
+      setCargandoEmpresa(false);
+    }
+
+    if (!emp || emp.estado === "suspendida") return;
+
+    // LLAMADO SEGURO: Filtrado por empresa_id
+    const { data: turnosData } = await supabase.rpc("turnos_ocupados", {
+      p_empresa_id: emp.id,
+    });
     if (turnosData) setTurnos(turnosData);
 
-    // La tabla barberos sí tiene permiso público de lectura
-    const { data: barberosData } = await supabase.from("barberos").select("*");
+    // Barberos activos de esta empresa
+    const { data: barberosData } = await supabase
+      .from("barberos")
+      .select("*")
+      .eq("empresa_id", emp.id)
+      .eq("activo", true);
     if (barberosData) setBarberosDB(barberosData);
   };
 
   useEffect(() => {
     cargarDatos();
   }, []);
+
+  if (cargandoEmpresa) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md items-center justify-center px-5">
+        <p className="text-sm text-muted-foreground">Cargando barbería...</p>
+      </main>
+    );
+  }
+
+  if (!empresa || empresa.estado === "suspendida") {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-5 text-center">
+        <h1 className="gold-text text-3xl font-bold">BARBERSTUDIO</h1>
+        <p className="mt-3 text-sm text-muted-foreground">
+          Esta barbería no existe o se encuentra temporalmente suspendida.
+        </p>
+        <Link
+          to="/admin"
+          className="mt-5 rounded-lg border border-border px-4 py-2 text-xs font-semibold text-muted-foreground"
+        >
+          Acceso Barberos
+        </Link>
+      </main>
+    );
+  }
+
+  const whatsappNumero = empresa.whatsapp || WHATSAPP_NUMERO_DEFAULT;
+  const whatsappLink = `https://wa.me/${whatsappNumero}?text=${encodeURIComponent(
+    `Hola ${empresa.nombre}, tengo una duda sobre mi turno.`,
+  )}`;
 
   const esHoraPasada = (f: string, h: string) => {
     const hoyLocal = getLocalHoyISO();
@@ -130,23 +188,16 @@ function Reserva() {
         t.fecha === f &&
         t.hora?.substring(0, 5) === h &&
         t.barbero_id === bUuid &&
-        t.estado !== "Cancelada"
+        t.estado !== "Cancelada",
     );
-
-  const estaOcupado = (f: string, h: string, frontendBarberId: string) => {
-    const localBarber = BARBEROS.find((b) => b.id === frontendBarberId);
-    if (!localBarber) return false;
-    const dbBarber = barberosDB.find((b) => b.nombre.toLowerCase() === localBarber.nombre.toLowerCase());
-    if (!dbBarber) return false;
-    return estaOcupadoUuid(f, h, dbBarber.id);
-  };
 
   const horaDisponible = (h: string) => {
     if (esHoraPasada(fecha, h)) return false;
+    if (barberosDB.length === 0) return false;
     if (barberoId === "cualquiera") {
       return barberosDB.some((b) => !estaOcupadoUuid(fecha, h, b.id));
     }
-    return !estaOcupado(fecha, h, barberoId);
+    return !estaOcupadoUuid(fecha, h, barberoId);
   };
 
   const nombreBarberoUuid = (uuid: string) => {
@@ -159,24 +210,22 @@ function Reserva() {
     if (!hora) return setError("Selecciona una hora disponible.");
     if (nombre.trim().length < 3) return setError("Escribe tu nombre completo.");
     if (telefono.replace(/\D/g, "").length < 7) return setError("Escribe un teléfono válido.");
-    
+
     let asignadoUuid = "";
     if (barberoId === "cualquiera") {
       const libre = barberosDB.find((b) => !estaOcupadoUuid(fecha, hora, b.id));
       if (!libre) return setError("Ese turno se acabó de ocupar, elige otra hora.");
       asignadoUuid = libre.id;
     } else {
-      const localBarber = BARBEROS.find((b) => b.id === barberoId);
-      const dbBarber = barberosDB.find((b) => b.nombre.toLowerCase() === localBarber?.nombre.toLowerCase());
-      if (!dbBarber) return setError("Error identificando al barbero.");
-      if (estaOcupadoUuid(fecha, hora, dbBarber.id)) return setError("Ese turno ya está ocupado.");
-      asignadoUuid = dbBarber.id;
+      if (estaOcupadoUuid(fecha, hora, barberoId)) return setError("Ese turno ya está ocupado.");
+      asignadoUuid = barberoId;
     }
 
     const servicioObj = SERVICIOS.find((s) => s.id === servicioId);
 
     const { error: dbError } = await supabase.from("turnos").insert([
       {
+        empresa_id: empresa.id,
         fecha,
         hora,
         barbero_id: asignadoUuid,
@@ -193,7 +242,7 @@ function Reserva() {
       return setError(`Error de Supabase: ${dbError.message}`);
     }
 
-    cargarDatos();
+    cargarDatos(empresa);
     setError("");
     setListo({
       hora,
@@ -210,8 +259,10 @@ function Reserva() {
     <main className="mx-auto min-h-screen w-full max-w-2xl px-5 pb-16 relative">
       <header className="flex items-center justify-between py-6">
         <div>
-          <p className="text-xs tracking-[0.35em] text-primary">BARBERÍA & ESTILO TRADICIONAL EN MEDELLÍN</p>
-          <h1 className="gold-text text-4xl">BARBERSTUDIO</h1>
+          <p className="text-xs tracking-[0.35em] text-primary">
+            BARBERÍA & ESTILO TRADICIONAL EN MEDELLÍN
+          </p>
+          <h1 className="gold-text text-4xl uppercase">{empresa.nombre}</h1>
         </div>
         <Link
           to="/admin"
@@ -238,7 +289,7 @@ function Reserva() {
               </svg>
             </div>
             <h3 className="gold-text text-3xl font-bold">¡Turno Confirmado!</h3>
-            <p className="mt-1 text-xs tracking-wider text-primary">BARBERSTUDIO EL POBLADO</p>
+            <p className="mt-1 text-xs tracking-wider text-primary uppercase">{empresa.nombre}</p>
 
             <div className="my-5 rounded-xl border border-border bg-secondary/50 p-4 text-left space-y-2 text-sm">
               <div className="flex justify-between">
@@ -303,9 +354,16 @@ function Reserva() {
       </Bloque>
 
       <Bloque titulo="2. ¿Con quién quieres tu turno?">
-        <div className="grid grid-cols-2 gap-3">
-          {[{ id: "cualquiera", nombre: "Cualquiera", especialidad: "El primero disponible" }, ...BARBEROS].map(
-            (b) => (
+        {barberosDB.length === 0 ? (
+          <p className="card-surface p-4 text-sm text-muted-foreground">
+            Esta barbería aún no tiene barberos disponibles.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { id: "cualquiera", nombre: "Cualquiera", especialidad: "El primero disponible" },
+              ...barberosDB,
+            ].map((b) => (
               <button
                 key={b.id}
                 type="button"
@@ -315,11 +373,13 @@ function Reserva() {
                 }`}
               >
                 <span className="block font-semibold">{b.nombre}</span>
-                <span className="block text-xs text-muted-foreground">{b.especialidad}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {b.especialidad || "Barbero"}
+                </span>
               </button>
-            ),
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </Bloque>
 
       <Bloque titulo="3. Fecha y hora">
@@ -426,11 +486,11 @@ function Reserva() {
       </Bloque>
 
       <footer className="mt-10 pb-2 text-center text-xs text-muted-foreground">
-        © 2026 BarberStudio Medellín - Todos los derechos reservados
+        © 2026 {empresa.nombre} - Todos los derechos reservados
       </footer>
 
       <a
-        href={WHATSAPP_LINK}
+        href={whatsappLink}
         target="_blank"
         rel="noopener noreferrer"
         className="fixed bottom-5 right-5 z-40 flex items-center gap-2 rounded-full bg-whatsapp py-3 pl-4 pr-5 text-sm font-semibold text-whatsapp-foreground shadow-lg transition hover:brightness-110"
