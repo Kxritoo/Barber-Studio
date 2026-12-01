@@ -1,14 +1,12 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState, useEffect, useRef } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
-  BARBEROS,
   HORAS,
   SERVICIOS,
   formatFechaLarga,
   formatPesos,
   hoyISO,
-  nombreServicio
 } from "@/lib/barber-store";
 import { supabase } from "@/lib/supabase";
 import { Login } from "@/components/Login";
@@ -41,10 +39,14 @@ const badge: Record<string, string> = {
   Cancelada: "bg-destructive/15 text-destructive border-destructive/40",
 };
 
+const etiquetaRol: Record<string, string> = {
+  superadmin: "Superadmin",
+  admin: "Administrador",
+  usuario: "Barbero",
+};
+
 // ─────────────────────────────────────────────
 // PUERTA DE ENTRADA: sin sesión → Login
-// (la seguridad real la dan las políticas RLS de Supabase;
-//  esto solo decide qué pantalla se muestra)
 // ─────────────────────────────────────────────
 function Admin() {
   const [sesion, setSesion] = useState<Session | null>(null);
@@ -77,6 +79,11 @@ function Admin() {
 }
 
 function Agenda({ onSalir }: { onSalir: () => void }) {
+  const [perfil, setPerfil] = useState<any>(null);
+  const [empresaActual, setEmpresaActual] = useState<any>(null);
+  const [cargandoPerfil, setCargandoPerfil] = useState(true);
+  const [vista, setVista] = useState<"agenda" | "mi-empresa" | "superadmin">("agenda");
+
   const [citas, setCitas] = useState<any[]>([]);
   const [barberosDB, setBarberosDB] = useState<any[]>([]);
   const [fecha, setFecha] = useState(hoyISO());
@@ -84,6 +91,23 @@ function Agenda({ onSalir }: { onSalir: () => void }) {
   const [modal, setModal] = useState(false);
 
   const cargarDatosAdmin = async () => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const { data: perfData } = await supabase
+      .from("perfiles")
+      .select("*, empresas(*)")
+      .eq("id", user.id)
+      .single();
+
+    if (perfData) {
+      setPerfil(perfData);
+      setEmpresaActual(perfData.empresas);
+    }
+    setCargandoPerfil(false);
+
     const { data: turnosData } = await supabase.from("turnos").select("*");
     if (turnosData) setCitas(turnosData);
 
@@ -116,12 +140,10 @@ function Agenda({ onSalir }: { onSalir: () => void }) {
       .filter((c) => c.fecha === fecha)
       .filter((c) => {
         if (filtroBarbero === "todos") return true;
-        const localBarber = BARBEROS.find((b) => b.id === filtroBarbero);
-        const dbBarber = barberosDB.find((b) => b.nombre.toLowerCase() === localBarber?.nombre.toLowerCase());
-        return c.barbero_id === dbBarber?.id;
+        return c.barbero_id === filtroBarbero;
       })
       .sort((a, b) => (a.hora || "").localeCompare(b.hora || ""));
-  }, [citas, fecha, filtroBarbero, barberosDB]);
+  }, [citas, fecha, filtroBarbero]);
 
   const pendientes = delDia.filter((c) => c.estado === "Pendiente").length;
   const porCobrar = delDia
@@ -131,26 +153,79 @@ function Agenda({ onSalir }: { onSalir: () => void }) {
     .filter((c) => c.estado === "Completada")
     .reduce((total, c) => total + (c.precio ?? 0), 0);
 
+  if (cargandoPerfil) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-sm items-center justify-center px-6">
+        <p className="text-sm text-muted-foreground">Cargando perfil y permisos...</p>
+      </main>
+    );
+  }
+
+  if (!perfil || !perfil.activo) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
+        <h1 className="gold-text text-2xl font-bold">Acceso sin perfil asignado</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Tu usuario aún no está vinculado a ninguna barbería o está inactivo. Contacta al
+          administrador principal.
+        </p>
+        <button
+          onClick={onSalir}
+          className="mt-5 rounded-lg border border-destructive/50 px-4 py-2 text-xs text-destructive"
+        >
+          Cerrar sesión
+        </button>
+      </main>
+    );
+  }
+
+  if (empresaActual?.estado === "suspendida" && perfil.rol !== "superadmin") {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
+        <h1 className="text-2xl font-bold text-destructive">Suscripción Suspendida</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          La cuenta de <strong>{empresaActual.nombre}</strong> se encuentra temporalmente
+          suspendida. Comunícate con soporte para reactivar el servicio.
+        </p>
+        <button
+          onClick={onSalir}
+          className="mt-5 rounded-lg border border-border px-4 py-2 text-xs text-muted-foreground"
+        >
+          Cerrar sesión
+        </button>
+      </main>
+    );
+  }
+
   return (
     <main className="mx-auto min-h-screen w-full max-w-2xl px-5 pb-28">
-      <header className="flex items-start justify-between py-6">
+      <header className="flex items-start justify-between gap-3 py-6">
         <div>
-          <p className="text-xs tracking-[0.3em] text-primary">PANEL DEL DÍA</p>
+          <p className="text-xs tracking-[0.25em] text-primary uppercase">
+            {empresaActual?.nombre || "BARBERSTUDIO"} · {etiquetaRol[perfil.rol] || perfil.rol}
+          </p>
           <h1 className="text-3xl capitalize">{formatFechaLarga(fecha)}</h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span>{delDia.length} turnos · {pendientes} pendientes</span>
-            <span className="rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
-              Por cobrar {formatPesos(porCobrar)}
-            </span>
-            <span className="rounded-full border border-success/40 bg-success/15 px-2 py-0.5 text-xs font-semibold text-success">
-              Total ganado {formatPesos(totalGanado)}
-            </span>
-          </div>
+          {vista === "agenda" && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <span>
+                {delDia.length} turnos · {pendientes} pendientes
+              </span>
+              <span className="rounded-full border border-primary/50 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                Por cobrar {formatPesos(porCobrar)}
+              </span>
+              <span className="rounded-full border border-success/40 bg-success/15 px-2 py-0.5 text-xs font-semibold text-success">
+                Total ganado {formatPesos(totalGanado)}
+              </span>
+            </div>
+          )}
         </div>
-        <div className="flex flex-col gap-2">
-          <Link to="/" className="rounded-lg border border-border px-3 py-2 text-center text-xs text-muted-foreground">
+        <div className="flex shrink-0 flex-col gap-2">
+          <a
+            href={empresaActual?.slug ? `/?empresa=${empresaActual.slug}` : "/"}
+            className="rounded-lg border border-border px-3 py-2 text-center text-xs text-muted-foreground"
+          >
             Vista cliente
-          </Link>
+          </a>
           <button
             onClick={onSalir}
             className="rounded-lg border border-destructive/50 px-3 py-2 text-xs text-destructive"
@@ -160,69 +235,447 @@ function Agenda({ onSalir }: { onSalir: () => void }) {
         </div>
       </header>
 
-      <PruebaIABasica citas={citas} barberos={barberosDB} onCambio={cargarDatosAdmin} />
+      {/* Navegación por roles */}
+      <nav className="mb-5 flex flex-wrap gap-2 border-b border-border pb-3">
+        <button
+          onClick={() => setVista("agenda")}
+          className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            vista === "agenda"
+              ? "bg-primary text-primary-foreground"
+              : "bg-secondary text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          Agenda del día
+        </button>
 
-      <div className="card-surface mt-5 space-y-3 p-4">
-        <label className="block text-xs text-muted-foreground">
-          Fecha
-          <input
-            type="date"
-            value={fecha}
-            onChange={(e) => setFecha(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-input bg-secondary px-3 py-3 text-base text-foreground outline-none focus:border-primary"
-          />
-        </label>
-        <div className="flex flex-wrap gap-2">
-          {[{ id: "todos", nombre: "Todos" }, ...BARBEROS].map((b) => (
-            <button
-              key={b.id}
-              onClick={() => setFiltroBarbero(b.id)}
-              className={`rounded-full border px-4 py-2 text-sm font-semibold ${
-                filtroBarbero === b.id
-                  ? "border-primary bg-primary/15 text-primary"
-                  : "border-border text-muted-foreground"
-              }`}
-            >
-              {b.nombre}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-5 space-y-3">
-        {delDia.length === 0 && (
-          <p className="card-surface p-6 text-center text-sm text-muted-foreground">
-            No hay turnos para este filtro.
-          </p>
+        {(perfil.rol === "admin" || perfil.rol === "superadmin") && (
+          <button
+            onClick={() => setVista("mi-empresa")}
+            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              vista === "mi-empresa"
+                ? "bg-primary text-primary-foreground"
+                : "bg-secondary text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Configurar Barbería
+          </button>
         )}
-        {delDia.map((c) => (
-          <TarjetaCita
-            key={c.id}
-            cita={c}
-            nombreBarb={nombreBarberoUuid(c.barbero_id)}
-            onEstado={cambiarEstado}
-          />
-        ))}
-      </div>
 
-      <button
-        onClick={() => setModal(true)}
-        className="fixed bottom-5 left-1/2 w-[min(90%,36rem)] -translate-x-1/2 rounded-xl bg-primary py-4 text-base font-bold text-primary-foreground shadow-gold"
-      >
-        + Turno rápido / Walk-in
-      </button>
+        {perfil.rol === "superadmin" && (
+          <button
+            onClick={() => setVista("superadmin")}
+            className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              vista === "superadmin"
+                ? "bg-primary text-primary-foreground"
+                : "bg-secondary text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Administración Principal
+          </button>
+        )}
+      </nav>
 
-      {modal && (
-        <ModalCitaRapida
-          fecha={fecha}
-          barberosDB={barberosDB}
-          onClose={() => {
-            setModal(false);
-            cargarDatosAdmin();
-          }}
+      {vista === "agenda" && (
+        <>
+          <PruebaIABasica citas={citas} barberos={barberosDB} onCambio={cargarDatosAdmin} />
+
+          <div className="card-surface space-y-3 p-4">
+            <label className="block text-xs text-muted-foreground">
+              Fecha
+              <input
+                type="date"
+                value={fecha}
+                onChange={(e) => setFecha(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-input bg-secondary px-3 py-3 text-base text-foreground outline-none focus:border-primary"
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {[{ id: "todos", nombre: "Todos" }, ...barberosDB].map((b) => (
+                <button
+                  key={b.id}
+                  onClick={() => setFiltroBarbero(b.id)}
+                  className={`rounded-full border px-4 py-2 text-sm font-semibold ${
+                    filtroBarbero === b.id
+                      ? "border-primary bg-primary/15 text-primary"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {b.nombre}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-5 space-y-3">
+            {delDia.length === 0 && (
+              <p className="card-surface p-6 text-center text-sm text-muted-foreground">
+                No hay turnos para este filtro.
+              </p>
+            )}
+            {delDia.map((c) => (
+              <TarjetaCita
+                key={c.id}
+                cita={c}
+                nombreBarb={nombreBarberoUuid(c.barbero_id)}
+                onEstado={cambiarEstado}
+              />
+            ))}
+          </div>
+
+          <button
+            onClick={() => setModal(true)}
+            className="fixed bottom-5 left-1/2 w-[min(90%,36rem)] -translate-x-1/2 rounded-xl bg-primary py-4 text-base font-bold text-primary-foreground shadow-gold"
+          >
+            + Turno rápido / Walk-in
+          </button>
+
+          {modal && empresaActual && (
+            <ModalCitaRapida
+              fecha={fecha}
+              empresaId={empresaActual.id}
+              barberosDB={barberosDB}
+              onClose={() => {
+                setModal(false);
+                cargarDatosAdmin();
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {vista === "mi-empresa" && empresaActual && (
+        <PanelAdminEmpresa
+          empresa={empresaActual}
+          barberos={barberosDB}
+          onCambio={cargarDatosAdmin}
         />
       )}
+
+      {vista === "superadmin" && perfil.rol === "superadmin" && <PanelSuperadmin />}
     </main>
+  );
+}
+
+// ─────────────────────────────────────────────
+// PANEL DEL ADMINISTRADOR DE CADA BARBERÍA
+// ─────────────────────────────────────────────
+function PanelAdminEmpresa({
+  empresa,
+  barberos,
+  onCambio,
+}: {
+  empresa: any;
+  barberos: any[];
+  onCambio: () => void;
+}) {
+  const [nombreEmpresa, setNombreEmpresa] = useState(empresa.nombre || "");
+  const [whatsapp, setWhatsapp] = useState(empresa.whatsapp || "");
+  const [nuevoBarbero, setNuevoBarbero] = useState("");
+  const [especialidad, setEspecialidad] = useState("Corte y Barba");
+  const [mensaje, setMensaje] = useState("");
+
+  const guardarDatosEmpresa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nombreEmpresa.trim()) return;
+    const { error } = await supabase
+      .from("empresas")
+      .update({ nombre: nombreEmpresa.trim(), whatsapp: whatsapp.trim() })
+      .eq("id", empresa.id);
+
+    if (error) return setMensaje(`Error: ${error.message}`);
+    setMensaje("Datos de la barbería actualizados correctamente.");
+    onCambio();
+  };
+
+  const agregarBarbero = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nuevoBarbero.trim()) return;
+    const { error } = await supabase.from("barberos").insert([
+      {
+        empresa_id: empresa.id,
+        nombre: nuevoBarbero.trim(),
+        especialidad: especialidad.trim() || "Corte y Barba",
+        activo: true,
+      },
+    ]);
+    if (error) return setMensaje(`Error: ${error.message}`);
+    setNuevoBarbero("");
+    setMensaje("Barbero agregado al equipo.");
+    onCambio();
+  };
+
+  const toggleBarberoActivo = async (barbero: any) => {
+    await supabase
+      .from("barberos")
+      .update({ activo: !barbero.activo })
+      .eq("id", barbero.id);
+    onCambio();
+  };
+
+  return (
+    <div className="space-y-5">
+      {mensaje && (
+        <div className="rounded-lg border border-primary/40 bg-primary/10 p-3 text-xs text-primary">
+          {mensaje}
+        </div>
+      )}
+
+      <form onSubmit={guardarDatosEmpresa} className="card-surface space-y-3 p-4">
+        <h2 className="text-lg font-bold">Identidad y Marca de la Barbería</h2>
+        <p className="text-xs text-muted-foreground">
+          Enlace público para tus clientes:{" "}
+          <span className="font-mono text-primary">/?empresa={empresa.slug}</span>
+        </p>
+        <div>
+          <label className="text-xs text-muted-foreground">Nombre comercial</label>
+          <input
+            value={nombreEmpresa}
+            onChange={(e) => setNombreEmpresa(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-input bg-secondary px-3 py-2 text-sm outline-none focus:border-primary"
+          />
+        </div>
+        <div>
+          <label className="text-xs text-muted-foreground">Número de WhatsApp (con 57)</label>
+          <input
+            value={whatsapp}
+            onChange={(e) => setWhatsapp(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-input bg-secondary px-3 py-2 text-sm outline-none focus:border-primary"
+          />
+        </div>
+        <button className="rounded-lg bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground">
+          Guardar configuración
+        </button>
+      </form>
+
+      <div className="card-surface space-y-3 p-4">
+        <h2 className="text-lg font-bold">Equipo de Barberos</h2>
+        <form onSubmit={agregarBarbero} className="flex flex-col gap-2 sm:flex-row">
+          <input
+            value={nuevoBarbero}
+            onChange={(e) => setNuevoBarbero(e.target.value)}
+            placeholder="Nombre del barbero"
+            className="flex-1 rounded-lg border border-input bg-secondary px-3 py-2 text-sm outline-none focus:border-primary"
+          />
+          <input
+            value={especialidad}
+            onChange={(e) => setEspecialidad(e.target.value)}
+            placeholder="Especialidad"
+            className="flex-1 rounded-lg border border-input bg-secondary px-3 py-2 text-sm outline-none focus:border-primary"
+          />
+          <button className="rounded-lg bg-primary px-4 py-2 text-xs font-bold text-primary-foreground">
+            + Agregar
+          </button>
+        </form>
+
+        <ul className="space-y-2 pt-2 text-sm">
+          {barberos.map((b) => (
+            <li
+              key={b.id}
+              className="flex items-center justify-between rounded-lg border border-border p-3"
+            >
+              <div>
+                <p className="font-semibold">{b.nombre}</p>
+                <p className="text-xs text-muted-foreground">{b.especialidad || "Barbero"}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => toggleBarberoActivo(b)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  b.activo
+                    ? "bg-success/15 text-success"
+                    : "bg-muted text-muted-foreground"
+                }`}
+              >
+                {b.activo ? "Activo" : "Inactivo"}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
+// PANEL DE ADMINISTRACIÓN PRINCIPAL (SUPERADMIN)
+// ─────────────────────────────────────────────
+function PanelSuperadmin() {
+  const [empresas, setEmpresas] = useState<any[]>([]);
+  const [nombre, setNombre] = useState("");
+  const [slug, setSlug] = useState("");
+  const [whatsapp, setWhatsapp] = useState("573001234567");
+  const [plan, setPlan] = useState("pro");
+
+  const [empresaSeleccionada, setEmpresaSeleccionada] = useState("");
+  const [adminNombre, setAdminNombre] = useState("");
+  const [adminEmail, setAdminEmail] = useState("");
+  const [feedback, setFeedback] = useState("");
+
+  const cargarEmpresas = async () => {
+    const { data } = await supabase
+      .from("empresas")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (data) setEmpresas(data);
+  };
+
+  useEffect(() => {
+    cargarEmpresas();
+  }, []);
+
+  const crearEmpresa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nombre.trim() || !slug.trim()) return;
+    const slugLimpio = slug
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9-]/g, "-");
+
+    const { error } = await supabase.from("empresas").insert([
+      {
+        nombre: nombre.trim(),
+        slug: slugLimpio,
+        whatsapp: whatsapp.trim() || "573001234567",
+        plan,
+        estado: "activa",
+      },
+    ]);
+
+    if (error) return setFeedback(`Error creando empresa: ${error.message}`);
+    setNombre("");
+    setSlug("");
+    setFeedback(`Empresa creada. Su enlace público es /?empresa=${slugLimpio}`);
+    cargarEmpresas();
+  };
+
+  const cambiarEstadoEmpresa = async (id: string, estadoActual: string) => {
+    const nuevoEstado = estadoActual === "suspendida" ? "activa" : "suspendida";
+    await supabase.from("empresas").update({ estado: nuevoEstado }).eq("id", id);
+    cargarEmpresas();
+  };
+
+  const vincularAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!empresaSeleccionada || !adminEmail.trim()) return;
+
+    const { error } = await supabase.rpc("asignar_admin_empresa", {
+      p_email: adminEmail.trim(),
+      p_empresa_id: empresaSeleccionada,
+      p_nombre: adminNombre.trim() || "Administrador",
+    });
+
+    if (error) return setFeedback(`Error asignando admin: ${error.message}`);
+    setFeedback(`Administrador ${adminEmail} asignado correctamente.`);
+    setAdminEmail("");
+    setAdminNombre("");
+  };
+
+  return (
+    <div className="space-y-6">
+      {feedback && (
+        <div className="rounded-lg border border-primary/40 bg-primary/10 p-3 text-xs text-primary">
+          {feedback}
+        </div>
+      )}
+
+      <form onSubmit={crearEmpresa} className="card-surface space-y-3 p-4">
+        <h2 className="text-lg font-bold">1. Registrar Nueva Empresa (Tenant)</h2>
+        <input
+          value={nombre}
+          onChange={(e) => setNombre(e.target.value)}
+          placeholder="Nombre de la barbería (ej: Barbería Don Luis)"
+          className="w-full rounded-lg border border-input bg-secondary px-3 py-2.5 text-sm outline-none focus:border-primary"
+        />
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <input
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            placeholder="Ruta / slug (ej: don-luis)"
+            className="rounded-lg border border-input bg-secondary px-3 py-2.5 text-sm outline-none focus:border-primary"
+          />
+          <select
+            value={plan}
+            onChange={(e) => setPlan(e.target.value)}
+            className="rounded-lg border border-input bg-secondary px-3 py-2.5 text-sm outline-none focus:border-primary"
+          >
+            <option value="basico">Plan Básico</option>
+            <option value="pro">Plan Pro (con IA)</option>
+          </select>
+        </div>
+        <button className="w-full rounded-lg bg-primary py-3 text-xs font-bold text-primary-foreground">
+          Crear Empresa
+        </button>
+      </form>
+
+      <form onSubmit={vincularAdmin} className="card-surface space-y-3 p-4">
+        <h2 className="text-lg font-bold">2. Asignar Administrador Principal</h2>
+        <p className="text-xs text-muted-foreground">
+          Primero crea el usuario en Supabase Authentication y luego vincúlalo aquí como dueño/admin
+          de su barbería.
+        </p>
+        <select
+          value={empresaSeleccionada}
+          onChange={(e) => setEmpresaSeleccionada(e.target.value)}
+          className="w-full rounded-lg border border-input bg-secondary px-3 py-2.5 text-sm outline-none focus:border-primary"
+        >
+          <option value="">Selecciona una barbería...</option>
+          {empresas.map((emp) => (
+            <option key={emp.id} value={emp.id}>
+              {emp.nombre} (/{emp.slug})
+            </option>
+          ))}
+        </select>
+        <input
+          value={adminNombre}
+          onChange={(e) => setAdminNombre(e.target.value)}
+          placeholder="Nombre del dueño / administrador"
+          className="w-full rounded-lg border border-input bg-secondary px-3 py-2.5 text-sm outline-none focus:border-primary"
+        />
+        <input
+          type="email"
+          value={adminEmail}
+          onChange={(e) => setAdminEmail(e.target.value)}
+          placeholder="Correo registrado en Supabase Auth"
+          className="w-full rounded-lg border border-input bg-secondary px-3 py-2.5 text-sm outline-none focus:border-primary"
+        />
+        <button className="w-full rounded-lg bg-primary py-3 text-xs font-bold text-primary-foreground">
+          Asignar como Administrador
+        </button>
+      </form>
+
+      <div className="card-surface space-y-3 p-4">
+        <h2 className="text-lg font-bold">Empresas Registradas ({empresas.length})</h2>
+        {empresas.map((emp) => (
+          <div
+            key={emp.id}
+            className="flex items-center justify-between gap-3 rounded-lg border border-border p-3 text-sm"
+          >
+            <div>
+              <p className="font-semibold">{emp.nombre}</p>
+              <p className="text-xs text-muted-foreground">
+                <a href={`/?empresa=${emp.slug}`} className="text-primary underline">
+                  /?empresa={emp.slug}
+                </a>{" "}
+                · Plan {emp.plan} ·{" "}
+                <span
+                  className={
+                    emp.estado === "suspendida" ? "font-semibold text-destructive" : "text-success"
+                  }
+                >
+                  {emp.estado}
+                </span>
+              </p>
+            </div>
+            <button
+              onClick={() => cambiarEstadoEmpresa(emp.id, emp.estado)}
+              className="shrink-0 rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-secondary"
+            >
+              {emp.estado === "suspendida" ? "Reactivar" : "Suspender"}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -250,7 +703,11 @@ function TarjetaCita({
             </a>
           )}
         </div>
-        <span className={`rounded-full border px-3 py-1 text-xs font-semibold capitalize ${badge[cita.estado] || "bg-secondary text-foreground"}`}>
+        <span
+          className={`rounded-full border px-3 py-1 text-xs font-semibold capitalize ${
+            badge[cita.estado] || "bg-secondary text-foreground"
+          }`}
+        >
           {cita.estado}
         </span>
       </div>
@@ -283,17 +740,19 @@ function TarjetaCita({
 
 function ModalCitaRapida({
   fecha,
+  empresaId,
   barberosDB,
   onClose,
 }: {
   fecha: string;
+  empresaId: string;
   barberosDB: any[];
   onClose: () => void;
 }) {
   const [form, setForm] = useState({
     cliente: "",
     telefono: "",
-    barberoFrontendId: "carlos",
+    barberoId: barberosDB[0]?.id || "",
     servicioId: "corte",
     hora: "",
     fecha,
@@ -303,19 +762,17 @@ function ModalCitaRapida({
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (form.cliente.trim().length < 3) return setError("Escribe el nombre del cliente.");
+    if (!form.barberoId) return setError("Selecciona un barbero.");
     if (!form.hora) return setError("Selecciona la hora.");
-
-    const localBarber = BARBEROS.find((b) => b.id === form.barberoFrontendId);
-    const dbBarber = barberosDB.find((b) => b.nombre.toLowerCase() === localBarber?.nombre.toLowerCase());
-    if (!dbBarber) return setError("Error identificando al barbero.");
 
     const servicioObj = SERVICIOS.find((s) => s.id === form.servicioId);
 
     const { error: dbError } = await supabase.from("turnos").insert([
       {
+        empresa_id: empresaId,
         fecha: form.fecha,
         hora: form.hora,
-        barbero_id: dbBarber.id,
+        barbero_id: form.barberoId,
         servicio: servicioObj?.nombre || form.servicioId,
         precio: servicioObj?.precio || 0,
         cliente_nombre: form.cliente.trim(),
@@ -370,11 +827,12 @@ function ModalCitaRapida({
             ))}
           </select>
           <select
-            value={form.barberoFrontendId}
-            onChange={(e) => setForm({ ...form, barberoFrontendId: e.target.value })}
+            value={form.barberoId}
+            onChange={(e) => setForm({ ...form, barberoId: e.target.value })}
             className="w-full rounded-lg border border-input bg-secondary px-4 py-3 outline-none focus:border-primary"
           >
-            {BARBEROS.map((b) => (
+            <option value="">Selecciona barbero...</option>
+            {barberosDB.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.nombre}
               </option>
@@ -425,13 +883,12 @@ function ModalCitaRapida({
 
 type Mensaje = { rol: "user" | "ia" | "error"; texto: string };
 type Accion = {
-  id: string; // id del turno en Supabase
-  estado: string; // nuevo estado
-  resumen: string; // "Turno de X a las 10:30 (Carlos)"
-  descripcion: string; // "Cancelar: Turno de X a las 10:30 (Carlos)"
+  id: string;
+  estado: string;
+  resumen: string;
+  descripcion: string;
 };
 
-// Orden de prioridad: si uno está saturado o no existe, prueba el siguiente.
 const MODELOS_GEMINI = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
 const ESTADOS_VALIDOS = ["Cancelada", "Completada", "Pendiente"];
 const VERBOS: Record<string, string> = {
@@ -441,9 +898,6 @@ const VERBOS: Record<string, string> = {
 };
 const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Le describe a Gemini la "herramienta" que puede pedir usar.
-// OJO: Gemini NO toca la base de datos. Solo PIDE la acción; la app la ejecuta
-// después de que tú confirmes con un botón.
 const HERRAMIENTAS = [
   {
     functionDeclarations: [
@@ -471,12 +925,10 @@ const HERRAMIENTAS = [
   },
 ];
 
-// Convierte los datos de Supabase en un texto que Gemini pueda leer
 function armarContexto(citas: any[], barberos: any[]): string {
   const nombreBarbero = (id: string) =>
     barberos.find((b) => b.id === id)?.nombre ?? "Desconocido";
 
-  // Solo turnos de los últimos 30 días en adelante, para no enviar de más
   const limite = new Date();
   limite.setDate(limite.getDate() - 30);
   const desde = limite.toISOString().slice(0, 10);
@@ -497,7 +949,6 @@ function armarContexto(citas: any[], barberos: any[]): string {
   const deHoy = recientes.filter((c) => c.fecha === hoy);
   const suma = (lista: any[]) => lista.reduce((t, c) => t + (c.precio ?? 0), 0);
 
-  // Estos totales se calculan aquí, porque la IA a veces se equivoca sumando
   const resumenHoy = [
     `Turnos hoy: ${deHoy.length}`,
     `Pendientes hoy: ${deHoy.filter((c) => c.estado === "Pendiente").length}`,
@@ -525,8 +976,6 @@ TURNOS (id | fecha | hora | cliente | servicio | barbero | precio | estado):
 ${lineas.join("\n") || "No hay turnos registrados."}`;
 }
 
-// Envía TODO el historial del chat + los datos actuales. Devuelve texto y,
-// si el usuario pidió cambiar un turno, la acción que propone Gemini.
 async function preguntarGemini(
   historial: Mensaje[],
   contexto: string
@@ -540,7 +989,6 @@ Si el usuario te pide cancelar un turno, marcarlo como completado o devolverlo a
 
 ${contexto}`;
 
-  // Solo texto: sin mensajes de error, máximo 20 mensajes, y empezando por el usuario
   const contents = historial
     .filter((m) => m.rol !== "error" && m.texto.trim())
     .slice(-20)
@@ -599,14 +1047,11 @@ ${contexto}`;
       const body = await response.json().catch(() => ({}));
       ultimoError = new Error(body?.error?.message || `Error HTTP ${response.status}`);
 
-      // 404: ese modelo no existe, pasa al siguiente modelo
       if (response.status === 404) break;
-      // Errores temporales: espera y reintenta (1s, 2s, 4s)
       if ([429, 500, 503].includes(response.status)) {
         await esperar(1000 * 2 ** intento);
         continue;
       }
-      // Cualquier otro error (key inválida, etc.): falla de una vez
       throw ultimoError;
     }
   }
@@ -631,7 +1076,6 @@ function PruebaIABasica({
   const [ejecutando, setEjecutando] = useState(false);
   const finRef = useRef<HTMLDivElement>(null);
 
-  // Baja el chat al último mensaje
   useEffect(() => {
     finRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [mensajes, accion, cargando, isOpen]);
@@ -653,7 +1097,6 @@ function PruebaIABasica({
       const r = await preguntarGemini(nuevoHistorial, armarContexto(citas, barberos));
 
       if (r.accion) {
-        // Verifico yo mismo que el turno exista y que el estado sea válido
         const cita = citas.find((c) => c.id === r.accion!.id);
         if (!cita || !ESTADOS_VALIDOS.includes(r.accion.estado)) {
           agregar(
@@ -701,7 +1144,7 @@ function PruebaIABasica({
       agregar("error", `No se pudo cambiar el turno: ${error.message}`);
     } else {
       agregar("ia", `✅ Listo. ${accion.resumen} ahora está: ${accion.estado}.`);
-      await onCambio(); // refresca la agenda y los datos de la IA
+      await onCambio();
     }
     setAccion(null);
   };
@@ -714,7 +1157,6 @@ function PruebaIABasica({
 
   return (
     <>
-      {/* Botón Flotante */}
       <button
         onClick={() => setIsOpen(!isOpen)}
         className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-primary text-2xl text-primary-foreground shadow-gold transition-transform hover:scale-105"
@@ -723,7 +1165,6 @@ function PruebaIABasica({
         ✨
       </button>
 
-      {/* Ventana del Chat (el historial se conserva aunque la cierres; se borra al refrescar) */}
       {isOpen && (
         <div className="fixed bottom-24 right-6 z-50 w-[min(90vw,24rem)] rounded-xl border border-primary/30 bg-card p-5 shadow-2xl">
           <div className="mb-3 flex items-center justify-between">
@@ -749,7 +1190,6 @@ function PruebaIABasica({
             </div>
           </div>
 
-          {/* Mensajes */}
           <div className="mb-3 max-h-72 space-y-2 overflow-y-auto pr-1">
             {mensajes.length === 0 && (
               <p className="text-xs text-muted-foreground">
@@ -785,7 +1225,6 @@ function PruebaIABasica({
               </div>
             )}
 
-            {/* Confirmación de acción */}
             {accion && (
               <div className="rounded-lg border border-primary/50 bg-primary/10 p-3">
                 <p className="text-xs font-semibold text-foreground">{accion.descripcion}</p>
@@ -811,7 +1250,6 @@ function PruebaIABasica({
             <div ref={finRef} />
           </div>
 
-          {/* Entrada */}
           <div className="flex gap-2">
             <input
               value={pregunta}
