@@ -1,82 +1,51 @@
-# Aplicacion Web
+# 💈 BarberStudio — Plataforma SaaS de Agendamiento para Barberías
 
-Actúa como un diseñador senior experto en desarrollo de aplicaciones web en Colombia, especializado en productos para negocios de servicios y agendamiento de citas.
+**BarberStudio** es una aplicación web *mobile-first* diseñada para digitalizar la agenda diaria de barberías independientes y cadenas de locales, eliminando cuadernos físicos, cruces de horarios y llamadas repetitivas.
 
-Crea una aplicación web para una barbería local llamada "BarberStudio" (o un nombre moderno de barbería en Colombia) que ayude al dueño y a los barberos a organizar su agenda diaria de forma confiable, evitando dobles reservas y cuadernos de papel.
+Funciona bajo una arquitectura **SaaS Multiempresa (Multi-tenant)** donde cada barbería opera con su propia marca, catálogo de barberos, enlace público independiente y aislamiento total de datos.
 
-Función central: Agendamiento libre de turnos para clientes (seleccionando hora, barbero y servicio) y un panel administrativo para que el personal gestione la agenda del día.
+---
 
-Pantallas (solo estas 3):
+## ✨ Funcionalidades Principales
 
-1. Vista pública de Agendamiento (Cliente):
+### 1. Vista Pública de Agendamiento (`/?empresa=<slug>`)
+* **Identidad por sede:** Carga dinámicamente el nombre comercial, contacto de WhatsApp y equipo activo de cada barbería mediante el parámetro `?empresa=slug`.
+* **Reserva en 4 pasos:** Selección de servicio (con precio en COP y duración), elección de barbero específico o *"Cualquiera disponible"*, consulta de franjas horarias libres en tiempo real y confirmación sin necesidad de registro para el cliente.
+* **Pago en el local:** Confirmación inmediata con aviso claro de pago presencial (efectivo, Nequi o Daviplata).
 
-   - Selector de servicio (ej: Corte Clásico, Barba, Combo Imperial) con su precio en pesos colombianos ($ COP) y duración.
+### 2. Panel Administrativo por Roles (`/admin`)
+* **Control de acceso y roles:**
+  * **Superadmin (`superadmin`):** Administración principal de la plataforma para registrar nuevas barberías, gestionar planes, suspender/reactivar cuentas y asignar administradores.
+  * **Administrador de sede (`admin`):** Configuración de marca comercial, número de WhatsApp y gestión de barberos activos/inactivos de su local.
+  * **Barbero (`usuario`):** Consulta de la agenda cronológica del día, filtro por barbero/fecha y actualización de estados (`Pendiente`, `Completada`, `Cancelada`).
+* **Turnos rápidos (Walk-in):** Modal para registrar al instante clientes que llegan sin cita previa o agendan por teléfono.
+* **Resumen financiero diario:** Cálculo automático de turnos pendientes por cobrar y total ganado en el día.
 
-   - Selector de barbero preferido (o opción "Cualquiera").
+### 3. Asistente Interno con IA (Gemini)
+* Chat integrado en el panel administrativo conectado a los turnos de la sede para consultar disponibilidad, métricas del día y ejecutar cambios de estado en las citas previa confirmación del usuario.
 
-   - Selector de fecha y hora disponible (grid de horas visuales).
+---
 
-   - Formulario sencillo con Nombre y Teléfono del cliente para confirmar la cita.
+## 🛠️ Stack Tecnológico
 
-   - Mensaje claro que indique: "El pago se realiza directamente en el establecimiento en efectivo o Nequi/Daviplata al finalizar el servicio".
+* **Frontend:** React, TypeScript, TanStack Router, Tailwind CSS.
+* **Backend & Base de Datos:** Supabase (PostgreSQL, Authentication, Row Level Security y funciones RPC).
+* **Inteligencia Artificial:** Google Gemini API (`Function Calling`).
+* **Despliegue:** Vercel (Producción y vistas previas por rama).
 
-2. Panel Administrativo (Barbero / Administrador):
+---
 
-   - Protegido por una contraseña o PIN sencillo.
+## 🔒 Arquitectura Multiempresa y Seguridad
 
-   - Vista de la agenda del día con tarjetas de citas organizadas cronológicamente.
+* **Aislamiento por inquilino (`tenant`):** Las tablas `barberos` y `turnos` están vinculadas mediante `empresa_id` a la tabla maestra `empresas`.
+* **Políticas RLS (Row Level Security):** Cada usuario autenticado accede únicamente a los registros de su barbería asignada en `perfiles`, mientras que las consultas públicas de horarios ocupados se ejecutan mediante funciones `SECURITY DEFINER` (`turnos_ocupados`) sin exponer datos personales de los clientes.
 
-   - Muestra de estado de cada cita mediante etiquetas o badges (Pendiente, Completada, Cancelada).
+---
 
-   - Filtro rápido por barbero o por fecha.
+## 🚀 Instalación y Ejecución Local
 
-   - Botón para cambiar rápidamente el estado de una cita o cancelar.
-
-3. Formulario / Modal de Cita Rápida (Administrador):
-
-   - Permite al barbero agendar manualmente una cita telefónica o de un cliente que llega caminando (walk-in).
-
-Estilo:
-
-- Moderno, elegante y masculino (tonos oscuros como negro, gris carbón y acentos en dorado o blanco).
-
-- Mobile-first, botones amplios e interfaz limpia fácil de usar desde un celular en la barbería.
-
-- Todos los textos en español colombiano.
-
-Datos de ejemplo realistas:
-
-- Barberos: "Carlos", "Santi", "Mateo".
-
-- Servicios: "Corte Tradicional ($25.000 COP)", "Perfilado de Barba ($15.000 COP)", "Combo Corte + Barba ($35.000 COP)".
-
-- Citas ficticias para el día de hoy con clientes como "Juan Pérez", "Felipe Gómez", "Andrés".
-
-NO incluyas:
-
-- Pasarelas de pago en línea (sin Stripe, Wompi, etc.).
-
-- Registro/login complejo para los clientes.
-
-- Reportes financieros o gráficas complejas.
-
-This project was built with [Lovable](https://lovable.dev).
-
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/f8663fd3-2cbc-430b-8daf-d34d8419a47d).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
-```
+1. Clona el repositorio e instala las dependencias:
+   ```bash
+   git clone <url-del-repositorio>
+   cd barber-studio
+   npm install
